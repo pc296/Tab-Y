@@ -1,0 +1,21 @@
+node_modules
+dist
+bench/out
+bench/truth
+*.log
+
+# Copied from alphaTab on every build.
+public/font
+public/soundfont
+
+.DS_Store
+
+# Recordings and personal project files never go in git (ADR-0007).
+Sample_Songs/
+*.mp3
+*.m4a
+*.wav
+*.flac
+*.ogg
+master_prompt.docx
+docs/SONG_NOTES.md

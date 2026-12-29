@@ -1,0 +1,8 @@
+dist
+node_modules
+bench/out
+public
+package-lock.json
+tests/fixtures
+*.md
+*.css

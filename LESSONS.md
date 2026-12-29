@@ -1,0 +1,39 @@
+# LESSONS
+
+Purpose: running log of mistakes, root causes and the rules adopted.
+Last updated: 2026-12-29
+
+## 2026-12-29: Killed analysis run caused later crashes
+- What happened: after a timeout killed a Python analysis, every re-run crashed.
+- Why: the kill appears to have corrupted a compiled cache. Clearing it fixed the crash.
+- Takeaway: run long audio jobs one song at a time, inside the time limit. After a kill, clear caches first.
+
+## 2026-12-29: Source separation ran out of memory
+- What happened: a vocal separation model was killed in a 4 GB workspace.
+- Why: the default runner used too much memory. Small chunks brought the peak to about 1.7 GB.
+- Takeaway: process audio in chunks from the start, and set a memory budget before adopting any model.
+
+## 2026-12-29: Automatic tempo and key are not reliable enough to lock in
+- What happened: tempo estimates bunched near 136 to 152 BPM, and several songs had near-tied keys.
+- Why: generic estimators fall back on typical values when the evidence is weak.
+- Takeaway: treat both as suggestions. The user confirms tempo by tapping before bars are drawn.
+
+## 2026-12-29: Ringing strings were counted as new notes
+- What happened: a test with 64 plucks came back with 130 notes.
+- Why: the model restarts a ringing note whenever another string is plucked.
+- Takeaway: a repeated note only counts if its own energy rises (`restrike.ts`). Always test with overlapping notes.
+
+## 2026-12-29: The overtone filter deleted real chord notes
+- What happened: strummed chords lost half their notes while single-note tests looked excellent.
+- Why: octaves and fifths in a chord look like overtones. Only arpeggios had been tested.
+- Takeaway: tune on all five synthetic patterns together, never on one.
+
+## 2026-12-29: Tab-y fought the person for control of the video
+- What happened: starting the video from its own play button jumped it back to the tab's position.
+- Why: a saved seek was applied on every first play, whoever pressed it.
+- Takeaway: when two controls drive one player, record who asked.
+
+## 2026-12-29: A better score hid a worse tab
+- What happened: loosening the overtone filter raised the average score, but a few false high notes pulled an open-position song up to fret 19. Every test still passed.
+- Why: the tests scored pitches and never looked at frets.
+- Takeaway: look at the finished tab after any transcription change. A test now checks that an open-position song stays there.
