@@ -1,7 +1,8 @@
 /** Builds alphaTab's model from ours. One way only: the result is thrown away after rendering. */
 import * as alphaTab from '@coderline/alphatab';
 import { isUnsure } from '../editor/commands';
-import type { TabNote, TabScore, Technique } from '../domain/score';
+import type { TabNote, Technique } from '../domain/score';
+import { partScore, type Part, type Song } from '../domain/song';
 import type { SyncPoint } from '../domain/sync';
 import { pitchName } from '../domain/tuning';
 
@@ -29,18 +30,15 @@ function noteTex(n: TabNote): string {
   return `${fret}.${n.string}${fx.length ? `{${fx.join(' ')}}` : ''}`;
 }
 
-export function toAlphaTex(score: TabScore): string {
+function trackTex(part: Part): string {
   const head = [
-    `\\title ${text(score.title)}`,
-    ...(score.artist ? [`\\artist ${text(score.artist)}`] : []),
-    `\\tempo ${Math.round(score.tempoBpm)}`,
-    '\\track "Guitar" { instrument "Acoustic Guitar Steel" }',
+    `\\track ${text(part.name)} { instrument "Acoustic Guitar Steel" }`,
     '\\staff {score tabs}',
-    `\\tuning (${score.tuning.map(pitchName).join(' ')})`,
-    ...(score.capo ? [`\\capo ${score.capo}`] : []),
+    `\\tuning (${part.tuning.map(pitchName).join(' ')})`,
+    ...(part.capo ? [`\\capo ${part.capo}`] : []),
   ];
   let sig = '';
-  const bars = score.bars.map((b) => {
+  const bars = part.bars.map((b) => {
     const s = `\\ts (${b.timeSig[0]} ${b.timeSig[1]}) `;
     const pre = s === sig ? '' : s;
     sig = s;
@@ -54,37 +52,57 @@ export function toAlphaTex(score: TabScore): string {
   return `${head.join('\n')}\n${bars.join(' |\n')}`;
 }
 
+export function toAlphaTex(song: Song): string {
+  return [
+    `\\title ${text(song.title)}`,
+    ...(song.artist ? [`\\artist ${text(song.artist)}`] : []),
+    `\\tempo ${Math.round(song.tempoBpm)}`,
+    ...song.parts.map(trackTex),
+  ].join('\n');
+}
+
+/** alphaTab balance runs from 0 (left) to 16 (right). */
+const BALANCE_LEFT = 4;
+const BALANCE_RIGHT = 12;
+
 export interface RenderColors {
   unsure: string;
 }
 
 export function toAlphaTab(
-  score: TabScore,
+  song: Song,
   settings: alphaTab.Settings,
   opts: { unsureBelow?: number; colors?: RenderColors; sync?: SyncPoint[] } = {},
 ): alphaTab.model.Score {
   const importer = new alphaTab.importer.AlphaTexImporter();
   importer.logErrors = false;
-  importer.initFromString(toAlphaTex(score), settings);
+  importer.initFromString(toAlphaTex(song), settings);
   const out = importer.readScore();
+  // Two guitars sit slightly left and right so they can be told apart by ear.
+  if (song.parts.length > 1)
+    out.tracks.forEach((t, i) => (t.playbackInfo.balance = i === 0 ? BALANCE_LEFT : BALANCE_RIGHT));
   if (opts.unsureBelow && opts.colors) {
     const color = alphaTab.model.Color.fromJson(opts.colors.unsure);
-    const bars = out.tracks[0]!.staves[0]!.bars;
-    score.bars.forEach((b, bi) =>
-      b.beats.forEach((x, i) => {
-        const target = bars[bi]?.voices[0]?.beats[i];
-        for (const n of x.notes) {
-          if (!target || !isUnsure(n, opts.unsureBelow!)) continue;
-          // alphaTab counts strings from the lowest.
-          const note = target.notes.find((t) => t.string === score.tuning.length - n.string + 1);
-          if (!note) continue;
-          note.style = new alphaTab.model.NoteStyle();
-          note.style.colors.set(alphaTab.model.NoteSubElement.GuitarTabFretNumber, color);
-        }
-      }),
-    );
+    song.parts.forEach((_, i) => {
+      const score = partScore(song, i);
+      const bars = out.tracks[i]!.staves[0]!.bars;
+      score.bars.forEach((b, bi) =>
+        b.beats.forEach((x, k) => {
+          const target = bars[bi]?.voices[0]?.beats[k];
+          for (const n of x.notes) {
+            if (!target || !isUnsure(n, opts.unsureBelow!)) continue;
+            // alphaTab counts strings from the lowest.
+            const string = score.tuning.length - n.string + 1;
+            const note = target.notes.find((t) => t.string === string);
+            if (!note) continue;
+            note.style = new alphaTab.model.NoteStyle();
+            note.style.colors.set(alphaTab.model.NoteSubElement.GuitarTabFretNumber, color);
+          }
+        }),
+      );
+    });
   }
-  if (opts.sync?.length) out.applyFlatSyncPoints(flatSync(opts.sync, score.bars.length));
+  if (opts.sync?.length) out.applyFlatSyncPoints(flatSync(opts.sync, song.parts[0]!.bars.length));
   return out;
 }
 
@@ -99,7 +117,7 @@ export function flatSync(points: SyncPoint[], barCount: number) {
     }));
 }
 
-export function toGuitarPro(score: TabScore): Uint8Array {
+export function toGuitarPro(song: Song): Uint8Array {
   const settings = new alphaTab.Settings();
-  return new alphaTab.exporter.Gp7Exporter().export(toAlphaTab(score, settings), settings);
+  return new alphaTab.exporter.Gp7Exporter().export(toAlphaTab(song, settings), settings);
 }

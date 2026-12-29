@@ -26,11 +26,14 @@ const KEYS: [string, string][] = [
   ['- and +', 'Longer or shorter'],
   ['.  U  /', 'Dotted, triplet, split'],
   ['N, Enter', 'Next unsure note, mark right'],
+  ['G, Shift + G', 'Note or beat to other guitar'],
   ['Ctrl + Z, Y', 'Undo, redo'],
 ];
 
 export function EditPanel(props: {
   score: TabScore;
+  /** Name of the guitar being edited, when there are two. */
+  guitar: string | null;
   cursor: Position;
   actions: KeyActions;
   unsure: number;
@@ -65,7 +68,8 @@ export function EditPanel(props: {
       )}
       <section>
         <h2>
-          Bar {cursor.bar + 1}, string {cursor.string}
+          {props.guitar && `${props.guitar}, `}
+          {props.guitar ? 'bar' : 'Bar'} {cursor.bar + 1}, string {cursor.string}
         </h2>
         <p data-testid="note">
           {note
@@ -113,6 +117,16 @@ export function EditPanel(props: {
           >
             Delete
           </button>
+          {props.guitar && (
+            <button
+              type="button"
+              disabled={!note}
+              onClick={() => a.otherGuitar(false)}
+              title="Send to the other guitar (G)"
+            >
+              Other guitar
+            </button>
+          )}
         </div>
       </section>
       <section>

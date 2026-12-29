@@ -1,10 +1,10 @@
-import type { TabScore } from '../domain/score';
+import type { Song } from '../domain/song';
 import type { SyncPoint } from '../domain/sync';
 import type { DraftSettings, Hearing } from '../transcribe/types';
 
 /** Everything undo covers. */
 export interface Doc {
-  score: TabScore;
+  score: Song;
   recordingSync: SyncPoint[];
   videoSync: SyncPoint[];
   draft?: DraftSettings;

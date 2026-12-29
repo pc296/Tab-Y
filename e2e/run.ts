@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import assert from 'node:assert/strict';
 import { chromium, type Page } from 'playwright-core';
-import { arpeggioSong, renderPlucks } from '../tests/synth';
+import { arpeggioSong, renderPlucks, twoGuitars } from '../tests/synth';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -26,21 +26,27 @@ const server = createServer((q, r) => {
 await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
 const url = `http://127.0.0.1:${(server.address() as { port: number }).port}${BASE}`;
 
-export function wav(x: Float32Array, rate = 22050): Buffer {
-  const b = Buffer.alloc(44 + x.length * 2);
+function wav(channels: Float32Array[], rate = 22050): Buffer {
+  const k = channels.length;
+  const size = channels[0]!.length * k * 2;
+  const b = Buffer.alloc(44 + size);
   b.write('RIFF', 0);
-  b.writeUInt32LE(36 + x.length * 2, 4);
+  b.writeUInt32LE(36 + size, 4);
   b.write('WAVEfmt ', 8);
   b.writeUInt32LE(16, 16);
   b.writeUInt16LE(1, 20);
-  b.writeUInt16LE(1, 22);
+  b.writeUInt16LE(k, 22);
   b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * 2, 28);
-  b.writeUInt16LE(2, 32);
+  b.writeUInt32LE(rate * k * 2, 28);
+  b.writeUInt16LE(k * 2, 32);
   b.writeUInt16LE(16, 34);
   b.write('data', 36);
-  b.writeUInt32LE(x.length * 2, 40);
-  x.forEach((v, i) => b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 44 + i * 2));
+  b.writeUInt32LE(size, 40);
+  channels.forEach((x, c) =>
+    x.forEach((v, i) =>
+      b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 44 + (i * k + c) * 2),
+    ),
+  );
   return b;
 }
 
@@ -143,7 +149,7 @@ await step('tab sound plays, moves and pauses', async () => {
 
 await step('* recording becomes a tab', async () => {
   await page.goto(url);
-  const audio = wav(renderPlucks(arpeggioSong(), 20.4));
+  const audio = wav([renderPlucks(arpeggioSong(), 20.4)]);
   await page
     .locator('input[type=file]')
     .first()
@@ -265,7 +271,172 @@ await step('delete and undo delete', async () => {
   await page.waitForFunction((k) => document.querySelectorAll('.songs li').length === k, n);
 });
 
+const wide = twoGuitars(0.6);
+const add = async (files: { name: string; data: Float32Array[] }[]) => {
+  await page.goto(url);
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles(
+      files.map((f) => ({ name: f.name, mimeType: 'audio/wav', buffer: wav(f.data) })),
+    );
+};
+const heading = () =>
+  page
+    .locator('.panel h2')
+    .filter({ hasText: /string/ })
+    .innerText();
+const notesShown = async (guitar: string) => {
+  await tab('Guitars').click();
+  await btn(guitar).click();
+  await page.waitForTimeout(400);
+  const n = await page.locator('.at-surface text').count();
+  await btn('Both').click();
+  await page.waitForTimeout(400);
+  return n;
+};
+
+await step('* a wide recording becomes two guitars', async () => {
+  await add([{ name: 'Duet.wav', data: [wide.l, wide.r] }]);
+  await btn('Make the tab').click();
+  await page.getByTestId('cursor').waitFor({ timeout: 120000 });
+  await tab('Guitars').click();
+  await btn('Guitar 2').waitFor();
+  await page.waitForTimeout(800);
+  await shot('two-guitars');
+  assert.ok((await notesShown('Guitar 2')) > 10, 'Guitar 2 is empty');
+});
+
+await step('the cursor crosses between guitars', async () => {
+  await btn('Guitar 1').click();
+  await btn('Both').click();
+  await tab('Edit').click();
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
+  assert.match(await heading(), /Guitar 2, bar \d+, string 1/);
+  const low = (await page.getByTestId('cursor').boundingBox())!;
+  await page.keyboard.press('ArrowUp');
+  assert.match(await heading(), /Guitar 1, bar \d+, string 6/);
+  const high = (await page.getByTestId('cursor').boundingBox())!;
+  assert.ok(low.y > high.y, 'Guitar 2 should be drawn below Guitar 1');
+  await page.mouse.click(low.x + low.width / 2, low.y + low.height / 2);
+  assert.match(await heading(), /Guitar 2, bar \d+, string 1/);
+});
+
+await step('G sends a note across and undo brings it back', async () => {
+  await tab('Edit').click();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('7');
+  const there = await heading();
+  await page.keyboard.press('g');
+  assert.match(await note(), /No note/);
+  await btn('Undo').click();
+  assert.equal(await heading(), there);
+  assert.match(await note(), /Fret 7/);
+  await btn('Undo').click();
+});
+
+await step('mute, solo and playing both', async () => {
+  await tab('Guitars').click();
+  await btn('Tab').click();
+  await btn('Solo').first().click();
+  assert.equal(await btn('Mute').nth(1).getAttribute('aria-pressed'), 'true');
+  await btn('Play').click();
+  await page.waitForTimeout(1500);
+  await btn('Pause').click();
+  await btn('Solo').first().click();
+  assert.equal(await btn('Mute').nth(1).getAttribute('aria-pressed'), 'false');
+});
+
+await step('a range of bars moves across', async () => {
+  const before = await notesShown('Guitar 2');
+  await page.getByLabel('Move from bar').fill('1');
+  await page.getByLabel('Move to bar').fill('2');
+  await btn('Guitar 2 to Guitar 1').click();
+  await page.waitForTimeout(500);
+  assert.ok((await notesShown('Guitar 2')) < before, 'nothing moved');
+  await btn('Undo').click();
+});
+
+await step('each guitar has its own tuning', async () => {
+  await tab('Edit').click();
+  await page.keyboard.press('Home');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
+  await tab('Details').click();
+  await page.getByRole('heading', { name: 'Tuning and capo for Guitar 2' }).waitFor();
+  await page.getByRole('combobox', { name: 'Tuning' }).selectOption('dropd');
+  await btn('Change and keep the sound').click();
+  await page.getByText('Saved', { exact: true }).waitFor();
+});
+
+await step('two guitars survive reload and Guitar Pro', async () => {
+  await page.reload();
+  await page.getByTestId('cursor').waitFor();
+  await tab('Guitars').click();
+  await btn('Guitar 2').waitFor();
+  const [d] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByLabel('Export or print').selectOption('gp'),
+  ]);
+  await d.saveAs('/tmp/tab-y-duet.gp');
+  await page.goto(url);
+  await page.locator('input[type=file]').first().setInputFiles('/tmp/tab-y-duet.gp');
+  await page.getByLabel(/^Guitar 1/).check();
+  await page.getByLabel(/^Guitar 2/).check();
+  await shot('pick-tracks');
+  await btn('Add to library').click();
+  await page.getByTestId('cursor').waitFor();
+  await tab('Guitars').click();
+  await btn('Guitar 2').waitFor();
+});
+
+await step('a one-guitar tab can be split later', async () => {
+  await add([{ name: 'Later.wav', data: [wide.l, wide.r] }]);
+  await page.getByRole('combobox', { name: 'Guitars' }).selectOption('one');
+  await btn('Make the tab').click();
+  await page.getByTestId('cursor').waitFor({ timeout: 120000 });
+  await tab('Guitars').click();
+  await shot('split-offer');
+  await btn('Split by left and right').click();
+  await btn('Guitar 2').waitFor({ timeout: 120000 });
+  await btn('Put everything on one guitar').click();
+  await btn('Split by left and right').waitFor();
+});
+
+await step('a mono recording explains why it cannot split', async () => {
+  await page.goto(url);
+  await page.locator('.songs a').filter({ hasText: 'Test song' }).first().click();
+  await page.getByTestId('cursor').waitFor();
+  await tab('Guitars').click();
+  // The first match may be a copy restored without its recording.
+  if (await btn('Split by left and right').count()) {
+    await btn('Split by left and right').click();
+    await page.getByText('Both sides of this recording sound the same').waitFor();
+  }
+  await btn('Add an empty guitar').click();
+  await btn('Guitar 2').waitFor();
+  await btn('Undo').click();
+});
+
+await step('two files make two guitars', async () => {
+  await add([
+    { name: 'Rhythm.wav', data: [renderPlucks(wide.left, 11)] },
+    { name: 'Lead.wav', data: [renderPlucks(wide.right, 11)] },
+  ]);
+  await page.getByLabel('These two files are').selectOption('pair');
+  await btn('Make the tab').click();
+  await page.getByTestId('cursor').waitFor({ timeout: 120000 });
+  assert.ok((await notesShown('Guitar 2')) > 10, 'Guitar 2 is empty');
+  await btn('Recording').click();
+  await btn('Play').click();
+  await page.waitForFunction(() =>
+    /0:0[1-9]/.test(document.querySelector('[data-testid=time] span')!.textContent!),
+  );
+  await btn('Pause').click();
+});
+
 await step('bad files get a clear message', async () => {
+  await page.goto(url);
   const input = page.locator('input[type=file]').first();
   await input.setInputFiles({
     name: 'x.gp5',

@@ -76,7 +76,10 @@ export function RhythmPanel(props: {
         <section>
           <h2>Time signature</h2>
           <p>Changes bar {props.bar + 1} and the matching bars after it.</p>
-          <Signatures value={doc.score.bars[props.bar]!.timeSig} onPick={props.onTimeSig} />
+          <Signatures
+            value={doc.score.parts[0]!.bars[props.bar]!.timeSig}
+            onPick={props.onTimeSig}
+          />
         </section>
       </>
     );

@@ -1,6 +1,6 @@
 /** Everything that touches alphaTab at run time. */
 import * as alphaTab from '@coderline/alphatab';
-import type { Position, TabScore } from '../domain/score';
+import { barCount, type Song, type SongPosition } from '../domain/song';
 import type { SyncPoint } from '../domain/sync';
 import type { Media } from './media';
 import { flatSync, toAlphaTab } from './to-alphatab';
@@ -11,7 +11,7 @@ export interface PlayerEvents {
   onReady(): void;
   onPlaying(playing: boolean): void;
   onPosition(ms: number, endMs: number, bar: number): void;
-  onPick(p: Position): void;
+  onPick(p: SongPosition): void;
   onRange(range: { from: number; to: number } | null): void;
   onError(message: string): void;
   onRendered(): void;
@@ -21,6 +21,8 @@ export interface PlayerView {
   notation: boolean;
   zoom: number;
   unsureBelow: number;
+  /** Which guitars are drawn. */
+  parts: number[];
 }
 
 export interface Box {
@@ -34,7 +36,8 @@ const PLAYING = 1;
 
 export class TabPlayer {
   readonly api: alphaTab.AlphaTabApi;
-  private score: TabScore | null = null;
+  private score: Song | null = null;
+  private muted: boolean[] = [];
   private media: Media | null = null;
   private source: SourceKind = 'tab';
   private sync: SyncPoint[] = [];
@@ -99,8 +102,7 @@ export class TabPlayer {
     );
     a.playerStateChanged.on((e) => events.onPlaying(e.state === PLAYING));
     a.playerPositionChanged.on((e) => {
-      const beat = a.tickCache?.findBeat(new Set([0]), e.currentTick)?.beat;
-      events.onPosition(e.currentTime, e.endTime, beat?.voice.bar.index ?? 0);
+      events.onPosition(e.currentTime, e.endTime, this.barAtTick(e.currentTick));
     });
     a.playbackRangeChanged.on((e) => {
       const r = e.playbackRange;
@@ -124,17 +126,42 @@ export class TabPlayer {
     const r = surface.getBoundingClientRect();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
-    const beat = look.getBeatAtPos(x, y);
+    const beat = this.beatNear(look, x, y);
     if (!beat) return;
     const b = this.tabBounds(beat);
     if (!b) return;
-    const lines = this.score.tuning.length;
+    const part = beat.voice.bar.staff.track.index;
+    const lines = this.score.parts[part]!.tuning.length;
     let string = 1;
     for (let i = 0; i < lines; i++)
       if (Math.abs(b.barBounds.getLineY(i) - y) < Math.abs(b.barBounds.getLineY(string - 1) - y))
         string = i + 1;
-    this.events.onPick({ bar: beat.voice.bar.index, beat: beat.index, string });
+    this.events.onPick({ part, bar: beat.voice.bar.index, beat: beat.index, string });
   };
+
+  /** The beat under the mouse. With two guitars, the closest staff decides whose. */
+  private beatNear(
+    look: alphaTab.rendering.BoundsLookup,
+    x: number,
+    y: number,
+  ): alphaTab.model.Beat | null {
+    let best: alphaTab.rendering.BarBounds | null = null;
+    let bestY = Infinity;
+    for (const system of look.staffSystems)
+      for (const master of system.bars) {
+        const m = master.realBounds;
+        if (x < m.x || x > m.x + m.w) continue;
+        for (const b of master.bars) {
+          const v = b.visualBounds;
+          const away = y < v.y ? v.y - y : y > v.y + v.h ? y - v.y - v.h : 0;
+          if (away < bestY) {
+            bestY = away;
+            best = b;
+          }
+        }
+      }
+    return best?.findBeatAtPos(x)?.beat ?? null;
+  }
 
   /** The tab staff is always the lowest one drawn. */
   private tabBounds(beat: alphaTab.model.Beat): alphaTab.rendering.BeatBounds | null {
@@ -143,12 +170,12 @@ export class TabPlayer {
     return all.reduce((m, b) => (b.barBounds.visualBounds.y > m.barBounds.visualBounds.y ? b : m));
   }
 
-  private beatAt(p: Position): alphaTab.model.Beat | undefined {
-    return this.api.score?.tracks[0]?.staves[0]?.bars[p.bar]?.voices[0]?.beats[p.beat];
+  private beatAt(p: SongPosition): alphaTab.model.Beat | undefined {
+    return this.api.score?.tracks[p.part]?.staves[0]?.bars[p.bar]?.voices[0]?.beats[p.beat];
   }
 
   /** Where a string of a beat is on screen, for the edit cursor. */
-  boxOf(p: Position): Box | null {
+  boxOf(p: SongPosition): Box | null {
     const beat = this.beatAt(p);
     const b = beat && this.tabBounds(beat);
     if (!b) return null;
@@ -158,7 +185,7 @@ export class TabPlayer {
     return { x: b.onNotesX - w / 2, y: y - gap * 0.62, w, h: gap * 1.24 };
   }
 
-  setScore(score: TabScore, sync: SyncPoint[], firstChangedBar?: number): void {
+  setScore(score: Song, sync: SyncPoint[], firstChangedBar?: number): void {
     this.score = score;
     this.sync = sync;
     const color = getComputedStyle(document.documentElement).getPropertyValue('--check').trim();
@@ -168,22 +195,39 @@ export class TabPlayer {
       sync: this.source === 'tab' ? [] : sync,
     });
     const tick = this.api.tickPosition;
-    this.api.renderScore(model, [0], {
+    this.api.renderScore(model, this.shown(score), {
       reuseViewport: true,
       ...(firstChangedBar === undefined ? {} : { firstChangedMasterBar: firstChangedBar }),
     });
     if (tick > 0 && tick < this.api.endTick) this.api.tickPosition = tick;
+    this.applyMute();
+  }
+
+  private shown(song: Song): number[] {
+    const want = this.view.parts.filter((i) => i < song.parts.length);
+    return want.length ? want : [0];
+  }
+
+  /** Mutes guitars in the tab sound. The recording and video are not affected. */
+  setMuted(muted: boolean[]): void {
+    this.muted = muted;
+    this.applyMute();
+  }
+
+  private applyMute(): void {
+    this.api.score?.tracks.forEach((t, i) => this.api.changeTrackMute([t], !!this.muted[i]));
   }
 
   setSync(sync: SyncPoint[]): void {
     this.sync = sync;
     if (this.source === 'tab' || !this.api.score || !this.score) return;
-    this.api.score.applyFlatSyncPoints(flatSync(sync, this.score.bars.length));
+    this.api.score.applyFlatSyncPoints(flatSync(sync, barCount(this.score)));
     this.api.updateSyncPoints();
   }
 
   setView(view: PlayerView): void {
-    const redraw = view.unsureBelow !== this.view.unsureBelow;
+    const redraw =
+      view.unsureBelow !== this.view.unsureBelow || view.parts.join() !== this.view.parts.join();
     this.view = view;
     this.api.settings.display.scale = view.zoom;
     this.api.settings.display.staveProfile = view.notation
@@ -292,11 +336,11 @@ export class TabPlayer {
     const b = this.api.score?.masterBars[bar];
     if (b) this.api.tickPosition = b.start;
   }
-  playBeat(p: Position): void {
+  playBeat(p: SongPosition): void {
     const b = this.beatAt(p);
     if (b?.notes.length && this.api.playerState !== PLAYING) this.api.playBeat(b);
   }
-  scrollTo(p: Position): void {
+  scrollTo(p: SongPosition): void {
     const box = this.boxOf(p);
     const el = this.api.settings.player.scrollElement as HTMLElement;
     if (!box) return;

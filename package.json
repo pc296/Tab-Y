@@ -1,6 +1,6 @@
 {
   "name": "tab-y",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Turn recordings into guitar tabs you can play, edit and keep.",
   "private": true,
   "type": "module",
@@ -17,7 +17,8 @@
     "bench": "tsx bench/songs.ts",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "bench:synthetic": "tsx bench/synthetic.ts"
+    "bench:synthetic": "tsx bench/synthetic.ts",
+    "bench:split": "tsx bench/split.ts"
   },
   "dependencies": {
     "@coderline/alphatab": "^1.10.0",

@@ -1,11 +1,21 @@
 import { durationTicks, type TabScore } from './score';
+import { partScore, type Song } from './song';
 import { pitchClassName, tuningLabel } from './tuning';
 
-/** Plain-text tab, spaced by time. */
-export function toAscii(score: TabScore, width = 78): string {
+/** Plain-text tab. Two guitars are written one after the other. */
+export function toAscii(song: Song, width = 78): string {
+  const head = song.title + (song.artist ? ` by ${song.artist}` : '');
+  const parts = song.parts.map((p, i) => {
+    const name = song.parts.length > 1 ? [p.name] : [];
+    return [...name, partAscii(partScore(song, i), width)].join('\n');
+  });
+  return [head, ...parts].join('\n');
+}
+
+/** Spaced by time. */
+function partAscii(score: TabScore, width: number): string {
   const names = score.tuning.map((p) => pitchClassName(p).padEnd(2));
   const lines = [
-    score.title + (score.artist ? ` by ${score.artist}` : ''),
     `Tuning: ${tuningLabel(score.tuning)}${score.capo ? `, capo ${score.capo}` : ''}. Tempo: ${score.tempoBpm}`,
     '',
   ];

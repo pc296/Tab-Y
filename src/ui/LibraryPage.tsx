@@ -1,6 +1,6 @@
 import { useLiveQuery } from './live-query';
 import { useMemo, useRef, useState } from 'react';
-import { createScore } from '../domain/score';
+import { createSong, MAX_PARTS } from '../domain/song';
 import { tuningLabel } from '../domain/tuning';
 import { library } from '../library/db';
 import type { ImportedFile } from '../library/import-tab';
@@ -21,6 +21,7 @@ export function LibraryPage() {
   const [sort, setSort] = useState<Sort>('updatedAt');
   const [audio, setAudio] = useState<File[]>([]);
   const [choose, setChoose] = useState<ImportedFile | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
   const [over, setOver] = useState(false);
   const [backupAudio, setBackupAudio] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -36,9 +37,9 @@ export function LibraryPage() {
     location.hash = `#/tab/${id}`;
   };
 
-  const importTrack = async (file: ImportedFile, track: number) => {
-    const { score, notices } = file.read(track);
-    const rec = await library.create({ score, recordingSync: [], videoSync: [] });
+  const importTracks = async (file: ImportedFile, tracks: number[]) => {
+    const { song, notices } = file.read(tracks);
+    const rec = await library.create({ score: song, recordingSync: [], videoSync: [] });
     setChoose(null);
     if (notices.length) toast({ text: notices.join(' ') });
     open(rec.id);
@@ -65,8 +66,11 @@ export function LibraryPage() {
           throw new Error(`${f.name} is not an audio, Guitar Pro or MusicXML file Tab-y can read.`);
         }
         if (!file.tracks.length) throw new Error(`${f.name} has no guitar or bass track.`);
-        if (file.tracks.length === 1) await importTrack(file, file.tracks[0]!.index);
-        else setChoose(file);
+        if (file.tracks.length === 1) await importTracks(file, [file.tracks[0]!.index]);
+        else {
+          setPicked([]);
+          setChoose(file);
+        }
       } catch (e) {
         toast({ text: message(e), bad: true });
       }
@@ -75,7 +79,7 @@ export function LibraryPage() {
 
   const blank = async () => {
     const rec = await library.create({
-      score: createScore({ title: 'New tab', barCount: 8 }),
+      score: createSong({ title: 'New tab', barCount: 8 }),
       recordingSync: [],
       videoSync: [],
     });
@@ -173,11 +177,12 @@ export function LibraryPage() {
                   <strong>{t.title}</strong>
                   <span>
                     {t.artist && `${t.artist}, `}
-                    {tuningLabel(t.doc.score.tuning)}
-                    {t.doc.score.capo > 0 && `, capo ${t.doc.score.capo}`}
+                    {tuningLabel(t.doc.score.parts[0]!.tuning)}
+                    {t.doc.score.parts[0]!.capo > 0 && `, capo ${t.doc.score.parts[0]!.capo}`}
+                    {t.doc.score.parts.length > 1 && ', two guitars'}
                   </span>
                 </span>
-                <TabStrip score={t.doc.score} />
+                <TabStrip song={t.doc.score} />
               </a>
               <div className="song-actions">
                 <button type="button" onClick={() => void library.duplicate(t.id)}>
@@ -244,24 +249,43 @@ export function LibraryPage() {
           onClose={() => setChoose(null)}
         >
           <div className="modal-body">
-            <h2>Which track do you want?</h2>
-            <p>{choose.title} has more than one stringed part.</p>
+            <h2>Which guitars do you want?</h2>
+            <p>{choose.title} has more than one stringed part. Pick one or two.</p>
             <ul className="pick">
               {choose.tracks.map((t) => (
                 <li key={t.index}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void importTrack(choose, t.index).catch((e: unknown) =>
-                        toast({ text: message(e), bad: true }),
-                      )
-                    }
-                  >
-                    <strong>{t.name}</strong> {t.strings} strings, {t.notes} notes
-                  </button>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(t.index)}
+                      disabled={picked.length === MAX_PARTS && !picked.includes(t.index)}
+                      onChange={(e) =>
+                        setPicked(
+                          e.target.checked
+                            ? [...picked, t.index].sort((x, y) => x - y)
+                            : picked.filter((x) => x !== t.index),
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{t.name}</strong> {t.strings} strings, {t.notes} notes
+                    </span>
+                  </label>
                 </li>
               ))}
             </ul>
+            <button
+              type="button"
+              className="primary"
+              disabled={!picked.length}
+              onClick={() =>
+                void importTracks(choose, picked).catch((e: unknown) =>
+                  toast({ text: message(e), bad: true }),
+                )
+              }
+            >
+              Add to library
+            </button>
             <button type="button" onClick={() => setChoose(null)}>
               Cancel
             </button>

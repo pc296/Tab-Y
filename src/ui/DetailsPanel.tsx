@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { Song } from '../domain/song';
 import { findPreset, pitchName, TUNINGS } from '../domain/tuning';
 import { library } from '../library/db';
 import type { Doc, HearingRecord } from '../library/types';
@@ -6,7 +7,9 @@ import { guessTuning } from '../transcribe/tuning-guess';
 import { useLiveQuery } from './live-query';
 
 export function DetailsPanel(props: {
-  doc: Doc;
+  song: Song;
+  /** The guitar whose tuning is shown. */
+  part: number;
   heard: HearingRecord | null;
   tabId: string;
   onMeta: (m: { title?: string; artist?: string }) => void;
@@ -14,7 +17,8 @@ export function DetailsPanel(props: {
   onRestore: (d: Doc) => void;
 }) {
   const { heard } = props;
-  const { score } = props.doc;
+  const { song } = props;
+  const score = song.parts[props.part]!;
   const [tuning, setTuning] = useState(score.tuning);
   const [capo, setCapo] = useState(score.capo);
   const versions = useLiveQuery(() =>
@@ -30,7 +34,7 @@ export function DetailsPanel(props: {
         <label className="field">
           Title
           <input
-            value={score.title}
+            value={song.title}
             maxLength={200}
             onChange={(e) => props.onMeta({ title: e.target.value })}
           />
@@ -38,14 +42,14 @@ export function DetailsPanel(props: {
         <label className="field">
           Artist
           <input
-            value={score.artist}
+            value={song.artist}
             maxLength={200}
             onChange={(e) => props.onMeta({ artist: e.target.value })}
           />
         </label>
       </section>
       <section>
-        <h2>Tuning and capo</h2>
+        <h2>Tuning and capo{song.parts.length > 1 && ` for ${score.name}`}</h2>
         {guess && (
           <p>
             This recording sounds like {guess.preset.name}. Notes that match its open strings make

@@ -1,4 +1,4 @@
-/** The Tab-y score. This is the saved format; everything on screen is generated from it. */
+/** One guitar's tab. A saved song holds one or two of these: see song.ts. */
 
 export const SCHEMA_VERSION = 1;
 export const QUARTER_TICKS = 960;

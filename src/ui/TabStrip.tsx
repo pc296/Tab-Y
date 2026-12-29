@@ -1,7 +1,9 @@
-import { beatStartTicks, barTicks, type TabScore } from '../domain/score';
+import { beatStartTicks, barTicks } from '../domain/score';
+import type { Song } from '../domain/song';
 
 /** The first bars that have notes, drawn small. Lets you spot a song by its opening. */
-export function TabStrip({ score }: { score: TabScore }) {
+export function TabStrip({ song }: { song: Song }) {
+  const score = song.parts[0]!;
   const strings = score.tuning.length;
   const first = Math.max(
     0,

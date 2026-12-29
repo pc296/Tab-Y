@@ -9,6 +9,7 @@ import {
   validateScore,
 } from '../src/domain/score';
 import { barTimeMs, putSync, shiftSyncBars, tidySync } from '../src/domain/sync';
+import { songFromScores } from '../src/domain/song';
 import { toAscii } from '../src/domain/ascii';
 import { setFret } from '../src/editor/commands';
 
@@ -130,7 +131,7 @@ describe('sync points', () => {
 
 it('writes text tab with one aligned row per string', () => {
   const r = setFret(createScore({ barCount: 2 }), { bar: 0, beat: 0, string: 2 }, 12);
-  const rows = toAscii(r.ok ? r.score : createScore())
+  const rows = toAscii(songFromScores([r.ok ? r.score : createScore()]))
     .split('\n')
     .filter((l) => l.includes('|'));
   expect(rows).toHaveLength(6);

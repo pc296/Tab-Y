@@ -37,3 +37,13 @@ Last updated: 2026-12-29
 - What happened: loosening the overtone filter raised the average score, but a few false high notes pulled an open-position song up to fret 19. Every test still passed.
 - Why: the tests scored pitches and never looked at frets.
 - Takeaway: look at the finished tab after any transcription change. A test now checks that an open-position song stays there.
+
+## 2026-12-29: Two guitars were squeezed onto one neck
+- What happened: version 0.1 wrote both guitars of a recording as one part, giving awkward or impossible chords.
+- Why: the design assumed one guitar per song and nobody asked.
+- Takeaway: ask how many instruments of each kind a recording has before designing around one.
+
+## 2026-12-29: Copying a git folder left it broken
+- What happened: git marks its files read-only, so a copy over an older one stopped part way.
+- Why: the errors came after most files had been copied and looked minor.
+- Takeaway: after any copy, run `git fsck` and compare every tracked file.

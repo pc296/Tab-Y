@@ -1,7 +1,25 @@
 import Dexie, { type EntityTable } from 'dexie';
-import { validateScore } from '../domain/score';
+import { upgradeSong, validateSong } from '../domain/song';
 import { tidySync } from '../domain/sync';
+import type { DraftSettings } from '../transcribe/types';
 import type { AudioRecord, Doc, HearingRecord, TabRecord, VersionRecord } from './types';
+
+/** Brings a tab saved by an earlier version up to date. Safe to run twice. */
+export function upgradeDoc(doc: Doc): Doc {
+  const out: Doc = { ...doc, score: upgradeSong(doc.score) };
+  const old = doc.draft as
+    (Partial<DraftSettings> & { tuning?: number[]; capo?: number }) | undefined;
+  if (old && !old.parts) {
+    const { tuning, capo, ...rest } = old;
+    out.draft = {
+      ...(rest as Omit<DraftSettings, 'parts' | 'center' | 'swap'>),
+      parts: [{ tuning: tuning ?? out.score.parts[0]!.tuning, capo: capo ?? 0 }],
+      center: 'out',
+      swap: false,
+    };
+  }
+  return out;
+}
 
 const KEEP_VERSIONS = 15;
 const BACKUP_FORMAT = 'tab-y-backup';
@@ -20,6 +38,14 @@ export class Library extends Dexie {
       audio: 'id',
       hearings: 'id',
       versions: '++id, tabId, savedAt',
+    });
+    // Version 2: a tab can hold two guitars.
+    this.version(2).upgrade(async (tx) => {
+      const up = (r: { doc: Doc }) => {
+        r.doc = upgradeDoc(r.doc);
+      };
+      await tx.table<TabRecord>('tabs').toCollection().modify(up);
+      await tx.table<VersionRecord>('versions').toCollection().modify(up);
     });
   }
 
@@ -59,6 +85,10 @@ export class Library extends Dexie {
       artist: doc.score.artist,
       updatedAt: Date.now(),
     });
+  }
+
+  async saveHearing(rec: HearingRecord): Promise<void> {
+    await this.hearings.put(rec);
   }
 
   /** Keep a copy to go back to. Called when an editing session starts. */
@@ -137,7 +167,7 @@ export class Library extends Dexie {
       }
     const body = {
       format: BACKUP_FORMAT,
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       tabs,
       audio,
@@ -161,24 +191,26 @@ export class Library extends Dexie {
     };
     if (b?.format !== BACKUP_FORMAT || !Array.isArray(b.tabs))
       throw new Error('This file is not a Tab-y backup.');
-    if (b.version !== 1) throw new Error('This backup was made by a newer version of Tab-y.');
+    if (b.version !== 1 && b.version !== 2)
+      throw new Error('This backup was made by a newer version of Tab-y.');
     const skipped: string[] = [];
     const audioIds = new Map<string, string>();
     let added = 0;
     for (const t of b.tabs) {
-      const problems = validateScore(t?.doc?.score);
+      const score = upgradeSong(t?.doc?.score);
+      const problems = validateSong(score);
       if (problems.length) {
         skipped.push(`${String(t?.title ?? 'Untitled')}: ${problems[0]}`);
         continue;
       }
       const rec: TabRecord = {
         id: (await this.tabs.get(String(t.id))) ? crypto.randomUUID() : String(t.id),
-        title: t.doc.score.title,
-        artist: t.doc.score.artist,
+        title: score.title,
+        artist: score.artist,
         createdAt: Number(t.createdAt) || Date.now(),
         updatedAt: Number(t.updatedAt) || Date.now(),
         doc: {
-          score: t.doc.score,
+          score,
           recordingSync: tidySync(t.doc.recordingSync ?? []),
           videoSync: tidySync(t.doc.videoSync ?? []),
         },

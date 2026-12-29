@@ -23,6 +23,8 @@ export interface KeyActions {
   confirm(): void;
   nextUnsure(): void;
   prevUnsure(): void;
+  /** Send the note, or the whole beat, to the other guitar. */
+  otherGuitar(wholeBeat: boolean): void;
   hear(): void;
   undo(): void;
   redo(): void;
@@ -52,7 +54,7 @@ let last = { digit: 0, at: 0, where: '' };
 export function handleKey(
   e: KeyboardEvent,
   a: KeyActions,
-  now: { cursor: { bar: number; beat: number; string: number } },
+  now: { cursor: { part: number; bar: number; beat: number; string: number } },
 ): void {
   const el = e.target as HTMLElement;
   if (el.closest?.('input:not([type=range]):not([type=checkbox]), select, textarea, dialog'))
@@ -115,6 +117,8 @@ export function handleKey(
     N: a.prevUnsure,
     Enter: a.confirm,
     a: a.hear,
+    g: () => a.otherGuitar(false),
+    G: () => a.otherGuitar(true),
   };
   const f = map[k];
   if (f) return done(f);

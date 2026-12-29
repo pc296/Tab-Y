@@ -1,7 +1,7 @@
 import type { RawNote } from './types';
 
 /** Energy near a pitch and its first overtones in a short window. */
-function pitchEnergy(
+export function pitchEnergy(
   x: Float32Array,
   rate: number,
   atS: number,

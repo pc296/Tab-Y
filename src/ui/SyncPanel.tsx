@@ -23,7 +23,7 @@ export function SyncPanel(props: {
   const [bad, setBad] = useState(false);
   const [next, setNext] = useState(0);
   const points = source === 'video' ? doc.videoSync : doc.recordingSync;
-  const barCount = doc.score.bars.length;
+  const barCount = doc.score.parts[0]!.bars.length;
   const video = source === 'video';
 
   const mark = () => {

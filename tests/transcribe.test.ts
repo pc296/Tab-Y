@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { assignFingering } from '../src/fingering/assign';
 import { STANDARD, TUNINGS } from '../src/domain/tuning';
-import { createScore, notePitch, validateScore } from '../src/domain/score';
+import { notePitch, validateScore } from '../src/domain/score';
+import { partScore, validateSong } from '../src/domain/song';
 import { guessTuning } from '../src/transcribe/tuning-guess';
 import { layoutDraft } from '../src/transcribe/layout';
 import { hear } from '../src/transcribe/hear';
@@ -11,7 +12,9 @@ import { tempoCandidates, trackBeats } from '../src/transcribe/beats';
 import { applyFocus, stereoWidthDb } from '../src/transcribe/focus';
 import { cleanNotes } from '../src/transcribe/clean';
 import type { DraftSettings, Hearing, RawNote } from '../src/transcribe/types';
-import { arpeggioSong, renderPlucks } from './synth';
+import { leanShare } from '../src/transcribe/stereo';
+import { replaceSide } from '../src/transcribe/hear';
+import { arpeggioSong, renderPlucks, twoGuitars, type Pluck } from './synth';
 
 const settings: DraftSettings = {
   tempoBpm: 100,
@@ -19,8 +22,9 @@ const settings: DraftSettings = {
   beatShift: 0,
   grid: 'sixteenth',
   sensitivity: 0.5,
-  tuning: STANDARD,
-  capo: 0,
+  parts: [{ tuning: STANDARD, capo: 0 }],
+  center: 'out',
+  swap: false,
 };
 
 describe('fingering', () => {
@@ -121,7 +125,8 @@ describe('from audio to tab', () => {
     h = await hear([renderPlucks(song, 20.4)], 'mix', run);
   });
   it('writes the right pitches on the right beats', () => {
-    const { score, sync } = layoutDraft(h, settings, { title: 'T', artist: '' });
+    const { song: made, sync } = layoutDraft(h, settings, { title: 'T', artist: '' });
+    const score = partScore(made, 0);
     expect(validateScore(score)).toEqual([]);
     expect(Math.abs(score.tempoBpm - 100)).toBeLessThanOrEqual(2);
     const struck = score.bars.flatMap((b) =>
@@ -139,12 +144,14 @@ describe('from audio to tab', () => {
     sync.slice(1).forEach((p, i) => expect(p.timeMs - sync[i]!.timeMs).toBeGreaterThan(1500));
   });
   it('keeps an open-position song in open position', () => {
-    const { score } = layoutDraft(h, settings, { title: '', artist: '' });
+    const { song: made } = layoutDraft(h, settings, { title: '', artist: '' });
+    const score = partScore(made, 0);
     const frets = score.bars.flatMap((b) => b.beats.flatMap((x) => x.notes.map((n) => n.fret)));
     expect(Math.max(...frets)).toBeLessThanOrEqual(5);
   });
   it('starts with music, not an empty bar', () => {
-    const { score, sync } = layoutDraft(h, settings, { title: '', artist: '' });
+    const { song: made, sync } = layoutDraft(h, settings, { title: '', artist: '' });
+    const score = partScore(made, 0);
     expect(score.bars[0]!.beats.some((b) => b.notes.length)).toBe(true);
     // The first pluck is 0.4 s in. Bar 1 may start up to a bar earlier when there is a pickup.
     expect(sync[0]!.timeMs).toBeLessThan(500);
@@ -162,19 +169,77 @@ describe('from audio to tab', () => {
       for (const grid of ['sixteenth', 'eighth', 'triplet'] as const)
         for (const beatShift of [0, 1, 3])
           for (const t of TUNINGS) {
-            const { score } = layoutDraft(
+            const { song: made } = layoutDraft(
               h,
-              { ...settings, timeSig, grid, beatShift, tuning: t.pitches },
+              { ...settings, timeSig, grid, beatShift, parts: [{ tuning: t.pitches, capo: 0 }] },
               { title: '', artist: '' },
             );
+            const score = partScore(made, 0);
             expect(validateScore(score), `${timeSig} ${grid} ${beatShift} ${t.id}`).toEqual([]);
           }
   });
   it('copes with silence', () => {
     const quiet: Hearing = { ...h, notes: [], envelope: new Float32Array(1000) };
-    expect(validateScore(layoutDraft(quiet, settings, { title: '', artist: '' }).score)).toEqual(
-      [],
+    expect(validateSong(layoutDraft(quiet, settings, { title: '', artist: '' }).song)).toEqual([]);
+  });
+});
+
+describe('two guitars', () => {
+  const two = { ...settings, parts: [settings.parts[0]!, settings.parts[0]!] };
+  const s = twoGuitars(0.6);
+  let h: Hearing;
+  beforeAll(async () => {
+    const run = await openModel(new Uint8Array(readFileSync('public/models/basic-pitch.onnx')));
+    h = await hear([s.l, s.r], 'split', run);
+  });
+  const share = (made: ReturnType<typeof layoutDraft>['song'], part: number, want: Pluck[]) => {
+    const view = partScore(made, part);
+    const pool = view.bars.flatMap((b) =>
+      b.beats.flatMap((x) => x.notes.filter((n) => !n.tie).map((n) => notePitch(view, n))),
     );
-    expect(createScore()).toBeTruthy();
+    const hits = want.filter((p) => {
+      const i = pool.indexOf(p.pitch);
+      if (i >= 0) pool.splice(i, 1);
+      return i >= 0;
+    });
+    return hits.length / want.length;
+  };
+  it('gives each side its own part', () => {
+    const { song } = layoutDraft(h, two, { title: '', artist: '' });
+    expect(validateSong(song)).toEqual([]);
+    expect(leanShare(h.notes)).toBeGreaterThan(0.6);
+    expect(share(song, 0, s.left)).toBeGreaterThan(0.85);
+    expect(share(song, 1, s.right)).toBeGreaterThan(0.75);
+  });
+  it('swaps sides, and keeps both parts in step', () => {
+    const { song } = layoutDraft(h, { ...two, swap: true }, { title: '', artist: '' });
+    expect(share(song, 1, s.left)).toBeGreaterThan(0.85);
+    expect(song.parts[0]!.bars).toHaveLength(song.parts[1]!.bars.length);
+  });
+  it('marks notes from the middle for checking when asked for them', () => {
+    const count = (center: 'out' | 'first') =>
+      layoutDraft(h, { ...two, center }, { title: '', artist: '' }).song.parts[0]!.bars.flatMap(
+        (b) => b.beats.flatMap((x) => x.notes.filter((n) => !n.tie && (n.confidence ?? 1) <= 0.3)),
+      ).length;
+    expect(count('out')).toBe(0);
+    expect(count('first')).toBeGreaterThan(0);
+  });
+  it('is valid for every meter and grid', () => {
+    for (const timeSig of [
+      [4, 4],
+      [3, 4],
+      [6, 8],
+      [5, 4],
+    ] as [number, number][])
+      for (const grid of ['sixteenth', 'eighth', 'triplet'] as const)
+        expect(
+          validateSong(layoutDraft(h, { ...two, timeSig, grid }, { title: '', artist: '' }).song),
+        ).toEqual([]);
+  });
+  it('replaces one guitar with its own recording and leaves the other alone', () => {
+    const plain = { ...h, notes: h.notes.map((n) => ({ ...n, side: undefined })) };
+    const next = replaceSide(plain, [{ startS: 1, endS: 2, pitch: 60, amp: 0.8 }], 'right');
+    expect(next.notes.filter((n) => n.side === 'right')).toHaveLength(1);
+    expect(next.notes.filter((n) => n.side === 'left')).toHaveLength(h.notes.length);
   });
 });

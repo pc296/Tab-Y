@@ -4,9 +4,14 @@ export interface RawNote {
   pitch: number;
   /** Model activation, 0 to 1. */
   amp: number;
+  /** Where it sat in the stereo picture. Only set when listening for two guitars. */
+  side?: NoteSide;
 }
 
-export type Focus = 'mix' | 'sides' | 'left' | 'right';
+/** "both" is the same note from two places. "center" is one source in the middle. */
+export type NoteSide = 'left' | 'right' | 'both' | 'center';
+
+export type Focus = 'mix' | 'sides' | 'left' | 'right' | 'split';
 export type Grid = 'sixteenth' | 'eighth' | 'triplet';
 
 export interface DraftSettings {
@@ -17,9 +22,15 @@ export interface DraftSettings {
   grid: Grid;
   /** 0 keeps only strong notes, 1 keeps everything the model heard. */
   sensitivity: number;
-  tuning: number[];
-  capo: number;
+  /** One entry per guitar. */
+  parts: { tuning: number[]; capo: number }[];
+  /** With two guitars, who gets the notes from the middle of the stereo picture. */
+  center: CenterNotes;
+  /** Put the right side on Guitar 1. */
+  swap: boolean;
 }
+
+export type CenterNotes = 'out' | 'first' | 'second';
 
 /** What transcription heard. Kept with the tab so the layout can be redone without the audio. */
 export interface Hearing {

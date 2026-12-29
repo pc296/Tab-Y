@@ -9,7 +9,7 @@ import { guessTuning } from '../src/transcribe/tuning-guess';
 import { layoutDraft } from '../src/transcribe/layout';
 import { openModel } from '../src/transcribe/session';
 import type { Focus } from '../src/transcribe/types';
-import { validateScore, type TabScore } from '../src/domain/score';
+import { partScore, upgradeSong, validateSong } from '../src/domain/song';
 import { compareScores } from './compare';
 
 const [folder = 'Sample_Songs', filter = '', focusArg = 'mix'] = process.argv.slice(2);
@@ -42,17 +42,21 @@ for (const f of files) {
       beatShift: 0,
       grid: 'sixteenth',
       sensitivity: 0.5,
-      tuning: g.preset.pitches,
-      capo: 0,
+      parts: Array.from({ length: focusArg === 'split' ? 2 : 1 }, () => ({
+        tuning: g.preset.pitches,
+        capo: 0,
+      })),
+      center: 'out',
+      swap: false,
     },
     { title: basename(f), artist: '' },
   );
-  const notes = out.score.bars.flatMap((b) =>
-    b.beats.flatMap((x) => x.notes.filter((n) => !n.tie)),
-  );
+  const notes = out.song.parts
+    .flatMap((p) => p.bars)
+    .flatMap((b) => b.beats.flatMap((x) => x.notes.filter((n) => !n.tie)));
   const frets = notes.map((n) => n.fret).sort((a, b) => a - b);
   const low = h.notes.filter((n) => n.pitch < 40).length / h.notes.length;
-  writeFileSync(`bench/out/${f}.${focusArg}.json`, JSON.stringify(out.score));
+  writeFileSync(`bench/out/${f}.${focusArg}.json`, JSON.stringify(out.song));
   const truth = `bench/truth/${f}.json`;
   console.log(
     JSON.stringify({
@@ -66,15 +70,20 @@ for (const f of files) {
       unplayable: out.unplayable,
       tuning: `${g.preset.id} ${g.share.toFixed(2)} vs ${g.runnerUp.preset.id} ${g.runnerUp.share.toFixed(2)}`,
       bpm: tempoCandidates(h.envelope, h.envelopeRate),
-      scoreBpm: out.score.tempoBpm,
-      bars: out.score.bars.length,
+      scoreBpm: out.song.tempoBpm,
+      bars: out.song.parts[0]!.bars.length,
       fretMed: frets[frets.length >> 1],
       fret90: frets[Math.floor(frets.length * 0.9)],
       open: +(notes.filter((n) => n.fret === 0).length / notes.length).toFixed(2),
       unsure: +(notes.filter((n) => (n.confidence ?? 1) < 0.4).length / notes.length).toFixed(2),
-      problems: validateScore(out.score).length,
+      problems: validateSong(out.song).length,
       ...(existsSync(truth)
-        ? { truth: compareScores(out.score, JSON.parse(readFileSync(truth, 'utf8')) as TabScore) }
+        ? {
+            truth: compareScores(
+              partScore(out.song, 0),
+              partScore(upgradeSong(JSON.parse(readFileSync(truth, 'utf8'))), 0),
+            ),
+          }
         : {}),
     }),
   );

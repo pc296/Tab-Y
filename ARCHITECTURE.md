@@ -2,7 +2,7 @@
 
 Purpose: living map of the system: components, responsibilities, data flow, boundaries, dependencies.
 Last updated: 2026-12-29
-Status: matches the code as of version 0.1.0.
+Status: matches the code as of version 0.2.0.
 
 ## Overview
 
@@ -21,7 +21,7 @@ A static web app. Everything runs in the user's browser: no server, no accounts,
 ## Transcription pipeline (Web Worker)
 
 ```
-decode -> pick mix, sides or one channel -> detect notes -> join re-triggered notes   (worker, once)
+decode -> pick mix, sides, one channel, or both channels for two guitars -> detect notes -> join re-triggered notes   (worker, once)
 clean up -> beats and bars -> strings and frets -> draft Score                        (page, on every setting change)
 ```
 
@@ -42,7 +42,8 @@ Each stage is a separate file, so a better model can replace one stage alone.
 
 ## Data rules
 
-- Our Score is the source of truth. alphaTab's model is generated from it and thrown away.
+- A Song holds one or two guitar parts with the same bars and time signatures (`song.ts`). Each part has its own tuning and capo. Edit commands work on one part through `partScore`; commands that touch bars or both guitars are in `song-commands.ts`.
+- Our Song is the source of truth. alphaTab's model is generated from it and thrown away.
 - Every transcribed note keeps its confidence and origin (model or human).
 - Saved records carry a schema version. Every schema change ships with a migration.
 

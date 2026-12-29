@@ -36,6 +36,9 @@ Why this order: the editor comes before transcription because Pat's corrected pa
 | 5 | Decided | ADR-0010: stereo sides, no separation model |
 | 6 | Waiting | Needs a GitHub repository, then a first outside user |
 
+## Version 0.2: two guitars
+Requested by Pat on 2026-12-29. Built. Exit test still open: Pat checks one split song by ear.
+
 ## Out of scope for version 1
 Accounts, cloud sync, public tab sharing, mobile editing, automatic bends and slides, bass and drum tabs.
 

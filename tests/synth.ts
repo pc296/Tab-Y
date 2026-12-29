@@ -49,3 +49,41 @@ export function arpeggioSong(bpm = 100, startS = 0.4): Pluck[] {
     bar.map((pitch, i) => ({ t: startS + (b * 8 + i) * e, dur: e * 1.6, pitch })),
   );
 }
+
+/**
+ * Two guitars panned apart, with a centered sound in the middle like a singer or bass.
+ * `spread` is how far apart: 1 is hard left and right, 0 is the same place.
+ */
+export function twoGuitars(spread: number, withCenter = true) {
+  const e = 0.3;
+  const picks = [
+    [48, 52, 55, 60, 55, 52, 60, 55],
+    [45, 52, 57, 60, 57, 52, 60, 57],
+    [50, 57, 62, 66, 62, 57, 66, 62],
+    [43, 50, 55, 59, 55, 50, 59, 55],
+  ];
+  const lead = [
+    [67, 64, 60, 64],
+    [69, 64, 60, 64],
+    [69, 66, 62, 66],
+    [67, 62, 59, 62],
+  ];
+  const left = picks.flatMap((b, i) =>
+    b.map((pitch, k): Pluck => ({ t: 0.4 + (i * 8 + k) * e, dur: e * 1.3, pitch })),
+  );
+  const right = lead.flatMap((b, i) =>
+    b.map((pitch, k): Pluck => ({ t: 0.4 + (i * 8 + k * 2) * e, dur: e * 1.8, pitch })),
+  );
+  const mid = [53, 53, 54, 53].map((pitch, i): Pluck => ({
+    t: 0.4 + i * 8 * e + 3 * e,
+    dur: 1.2,
+    pitch,
+  }));
+  const len = 0.4 + 32 * e + 0.8;
+  const [a, b, c] = [renderPlucks(left, len), renderPlucks(right, len), renderPlucks(mid, len)];
+  const near = (1 + spread) / 2;
+  const far = (1 - spread) / 2;
+  const mix = (x: number, y: number) =>
+    Float32Array.from(a, (_, i) => (a[i]! * x + b[i]! * y + (withCenter ? c[i]! * 0.4 : 0)) * 0.6);
+  return { left, right, mid, l: mix(near, far), r: mix(far, near) };
+}

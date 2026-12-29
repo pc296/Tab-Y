@@ -1,14 +1,13 @@
 /** Turn heard notes into bars, beats, strings and frets. */
 import {
-  SCHEMA_VERSION,
   durationTicks,
   normalizeTies,
   splitTicks,
   type Bar,
   type Beat,
   type TabNote,
-  type TabScore,
 } from '../domain/score';
+import { partName, SONG_VERSION, type Part, type Song } from '../domain/song';
 import type { SyncPoint } from '../domain/sync';
 import { assignFingering } from '../fingering/assign';
 import { extendBeats, medianTempo, trackBeats } from './beats';
@@ -33,20 +32,52 @@ export function meterFor(sig: [number, number], grid: DraftSettings['grid']): Me
   return { beatsPerBar, slotsPerBeat: Math.max(1, beatTicks / slotTicks), slotTicks };
 }
 
+interface Event {
+  slot: number;
+  endSlot: number;
+  notes: TabNote[];
+}
+
 export interface Layout {
-  score: TabScore;
+  song: Song;
   sync: SyncPoint[];
   /** Notes heard but left out because no hand shape fits them. */
   unplayable: number;
 }
 
+/** Centered notes are often singing or bass, so they are marked for checking. */
+const CENTER_CONFIDENCE = 0.3;
+
+/** Who plays what. One list per guitar. */
+export function shareNotes(notes: RawNote[], st: DraftSettings): RawNote[][] {
+  if (st.parts.length < 2) return [notes];
+  const first: RawNote[] = [];
+  const second: RawNote[] = [];
+  const [left, right] = st.swap ? [second, first] : [first, second];
+  for (const n of notes) {
+    if (n.side === 'right') right.push(n);
+    else if (n.side === 'both') {
+      first.push(n);
+      second.push(n);
+    } else if (n.side === 'center') {
+      if (st.center === 'first') first.push(n);
+      if (st.center === 'second') second.push(n);
+    } else left.push(n);
+  }
+  return [first, second];
+}
+
 export function layoutDraft(
   hearing: Hearing,
   st: DraftSettings,
-  meta: { title: string; artist: string },
+  meta: { title: string; artist: string; names?: string[] },
 ): Layout {
   const m = meterFor(st.timeSig, st.grid);
-  const heard = cleanNotes(hearing.notes, st.tuning, st.capo, st.sensitivity);
+  const guitars = shareNotes(hearing.notes, st).map((notes, i) => {
+    const { tuning, capo } = st.parts[i]!;
+    return { tuning, capo, heard: cleanNotes(notes, tuning, capo, st.sensitivity) };
+  });
+  const heard = guitars.flatMap((g) => g.heard).sort((a, b) => a.startS - b.startS);
   let beats = trackBeats(hearing.envelope, hearing.envelopeRate, st.tempoBpm);
   beats = extendBeats(beats, hearing.durationS, st.tempoBpm);
 
@@ -71,114 +102,131 @@ export function layoutDraft(
     return Math.max(0, Math.round((lo + f) * m.slotsPerBeat));
   };
 
-  const bySlot = new Map<number, Map<number, RawNote>>();
-  for (const n of heard) {
-    const s = slotOf(n.startS);
-    const at = bySlot.get(s) ?? new Map<number, RawNote>();
-    const old = at.get(n.pitch);
-    if (!old || old.amp < n.amp) at.set(n.pitch, n);
-    bySlot.set(s, at);
-  }
-  const slots = [...bySlot.keys()].sort((a, b) => a - b);
-  const chords = slots.map((s) =>
-    [...bySlot.get(s)!.values()].sort((a, b) => b.amp - a.amp).slice(0, st.tuning.length),
-  );
-  const placed = assignFingering(
-    chords.map((c) => c.map((n) => ({ pitch: n.pitch, weight: n.amp }))),
-    st.tuning,
-    st.capo,
-  );
-
   let unplayable = 0;
   const perBar = m.beatsPerBar * m.slotsPerBeat;
-  const events: { slot: number; endSlot: number; notes: TabNote[] }[] = [];
-  slots.forEach((slot, i) => {
-    const notes: TabNote[] = [];
-    let end = slot + 1;
-    chords[i]!.forEach((n, k) => {
-      const p = placed[i]![k];
-      if (!p) {
-        unplayable++;
-        return;
-      }
-      notes.push({
-        string: p.string,
-        fret: p.fret,
-        confidence: Math.round(n.amp * 100) / 100,
-        origin: 'model',
+  const eventsFor = ({ heard, tuning, capo }: (typeof guitars)[0]): Event[] => {
+    const bySlot = new Map<number, Map<number, RawNote>>();
+    for (const n of heard) {
+      const s = slotOf(n.startS);
+      const at = bySlot.get(s) ?? new Map<number, RawNote>();
+      const old = at.get(n.pitch);
+      if (!old || old.amp < n.amp) at.set(n.pitch, n);
+      bySlot.set(s, at);
+    }
+    const slots = [...bySlot.keys()].sort((a, b) => a - b);
+    const chords = slots.map((s) =>
+      [...bySlot.get(s)!.values()].sort((a, b) => b.amp - a.amp).slice(0, tuning.length),
+    );
+    const placed = assignFingering(
+      chords.map((c) => c.map((n) => ({ pitch: n.pitch, weight: n.amp }))),
+      tuning,
+      capo,
+    );
+
+    const events: Event[] = [];
+    slots.forEach((slot, i) => {
+      const notes: TabNote[] = [];
+      let end = slot + 1;
+      chords[i]!.forEach((n, k) => {
+        const p = placed[i]![k];
+        if (!p) {
+          unplayable++;
+          return;
+        }
+        notes.push({
+          string: p.string,
+          fret: p.fret,
+          confidence:
+            n.side === 'center' && st.parts.length > 1
+              ? Math.min(CENTER_CONFIDENCE, n.amp)
+              : Math.round(n.amp * 100) / 100,
+          origin: 'model',
+        });
+        end = Math.max(end, slotOf(n.endS));
       });
-      end = Math.max(end, slotOf(n.endS));
+      if (notes.length)
+        events.push({ slot, endSlot: end, notes: notes.sort((a, b) => a.string - b.string) });
     });
-    if (notes.length)
-      events.push({ slot, endSlot: end, notes: notes.sort((a, b) => a.string - b.string) });
-  });
+    return events;
+  };
+  const lists = guitars.map(eventsFor);
 
   // Start at the first bar with notes. Sync points still place it correctly in the recording.
-  const skip = events.length ? Math.floor(events[0]!.slot / perBar) : 0;
-  for (const e of events) {
+  const starts = lists.flatMap((l) => (l[0] ? [l[0].slot] : []));
+  const skip = starts.length ? Math.floor(Math.min(...starts) / perBar) : 0;
+  for (const e of lists.flat()) {
     e.slot -= skip * perBar;
     e.endSlot -= skip * perBar;
   }
 
-  const lastSlot = events.length ? Math.max(...events.map((e) => e.slot)) : 0;
+  const lastSlot = lists.flat().reduce((t, e) => Math.max(t, e.slot), 0);
   const barCount = Math.max(1, Math.floor(lastSlot / perBar) + 1);
-  const bars: Bar[] = Array.from({ length: barCount }, () => ({
-    timeSig: [...st.timeSig],
-    beats: [],
-  }));
-  const write = (from: number, to: number, notes: TabNote[]): void => {
-    let first = true;
-    let at = from;
-    while (at < to) {
-      const bar = bars[Math.floor(at / perBar)];
-      if (!bar) return;
-      const inBar = at % perBar;
-      const inBeat = inBar % m.slotsPerBeat;
-      let len = Math.min(to - at, perBar - inBar);
-      // Off-beat notes stop at the next beat so the pulse stays readable.
-      if (inBeat !== 0) len = Math.min(len, m.slotsPerBeat - inBeat);
-      const d = splitTicks(len * m.slotTicks)![0]!;
-      const used = Math.round(durationTicks(d) / m.slotTicks);
-      const beat: Beat = {
-        ...d,
-        notes: notes.map((n) => (first ? { ...n } : { ...n, tie: true })),
-      };
-      bar.beats.push(beat);
-      first = false;
-      at += used;
-    }
+  const barsFor = (events: Event[]): Bar[] => {
+    const bars: Bar[] = Array.from({ length: barCount }, () => ({
+      timeSig: [...st.timeSig],
+      beats: [],
+    }));
+    const write = (from: number, to: number, notes: TabNote[]): void => {
+      let first = true;
+      let at = from;
+      while (at < to) {
+        const bar = bars[Math.floor(at / perBar)];
+        if (!bar) return;
+        const inBar = at % perBar;
+        const inBeat = inBar % m.slotsPerBeat;
+        let len = Math.min(to - at, perBar - inBar);
+        // Off-beat notes stop at the next beat so the pulse stays readable.
+        if (inBeat !== 0) len = Math.min(len, m.slotsPerBeat - inBeat);
+        const d = splitTicks(len * m.slotTicks)![0]!;
+        const used = Math.round(durationTicks(d) / m.slotTicks);
+        const beat: Beat = {
+          ...d,
+          notes: notes.map((n) => (first ? { ...n } : { ...n, tie: true })),
+        };
+        bar.beats.push(beat);
+        first = false;
+        at += used;
+      }
+    };
+
+    let at = 0;
+    events.forEach((e, i) => {
+      if (e.slot > at) write(at, e.slot, []);
+      const next = events[i + 1]?.slot ?? barCount * perBar;
+      // Let notes ring to the next one unless there is a real silence.
+      const end = next - e.endSlot >= m.slotsPerBeat ? Math.max(e.slot + 1, e.endSlot) : next;
+      write(e.slot, end, e.notes);
+      at = end;
+    });
+    write(at, barCount * perBar, []);
+
+    return bars;
   };
 
-  let at = 0;
-  events.forEach((e, i) => {
-    if (e.slot > at) write(at, e.slot, []);
-    const next = events[i + 1]?.slot ?? barCount * perBar;
-    // Let notes ring to the next one unless there is a real silence.
-    const end = next - e.endSlot >= m.slotsPerBeat ? Math.max(e.slot + 1, e.endSlot) : next;
-    write(e.slot, end, e.notes);
-    at = end;
+  const tempoBpm = clampTempo(
+    medianTempo(beats) *
+      (st.timeSig[1] === 8 && st.timeSig[0] % 3 === 0 ? 1.5 : st.timeSig[1] === 2 ? 2 : 1),
+  );
+  const parts = guitars.map((g, i): Part => {
+    const name = meta.names?.[i] ?? partName(i);
+    const part = { name, tuning: [...g.tuning], capo: g.capo, bars: barsFor(lists[i]!) };
+    normalizeTies({ schemaVersion: 1, title: '', artist: '', tempoBpm, ...part });
+    return part;
   });
-  write(at, barCount * perBar, []);
-
-  const score = normalizeTies({
-    schemaVersion: SCHEMA_VERSION,
+  const song: Song = {
+    schemaVersion: SONG_VERSION,
     title: meta.title,
     artist: meta.artist,
-    tuning: [...st.tuning],
-    capo: st.capo,
-    tempoBpm: clampTempo(
-      medianTempo(beats) *
-        (st.timeSig[1] === 8 && st.timeSig[0] % 3 === 0 ? 1.5 : st.timeSig[1] === 2 ? 2 : 1),
-    ),
-    bars,
-  });
-  const sync: SyncPoint[] = bars
+    tempoBpm,
+    parts,
+  };
+  const sync: SyncPoint[] = parts[0]!.bars
     .map((_, b) => ({
       bar: b,
       timeMs: Math.round((beats[(b + skip) * m.beatsPerBar] ?? 0) * 1000),
     }))
     .filter((p, i) => i === 0 || p.timeMs > 0);
-  return { score, sync, unplayable };
+  return { song, sync, unplayable };
 }
 
 const clampTempo = (b: number) => Math.round(Math.min(300, Math.max(30, b)));

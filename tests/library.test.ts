@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { Library } from '../src/library/db';
 import { openTabFile, playOrder } from '../src/library/import-tab';
 import { toAlphaTab, toGuitarPro } from '../src/player/to-alphatab';
-import { createScore, validateScore, type Technique } from '../src/domain/score';
+import { createScore, type Technique } from '../src/domain/score';
+import { partScore, songFromScores, validateSong, type Song } from '../src/domain/song';
+import { STANDARD } from '../src/domain/tuning';
+import Dexie from 'dexie';
 import { setDuration, setFret, toggleTechnique, toggleTie } from '../src/editor/commands';
 import type { Doc } from '../src/library/types';
 
@@ -26,7 +29,7 @@ function sample() {
   s = must(setDuration(s, { bar: 1, beat: 0, string: 1 }, { value: 4, dots: 0 }));
   s = must(setDuration(s, { bar: 1, beat: 0, string: 1 }, { value: 8, dots: 0, tuplet: 3 }));
   s = must(setFret(s, { bar: 1, beat: 0, string: 1 }, 0));
-  return s;
+  return songFromScores([s]);
 }
 const doc = (): Doc => ({
   score: sample(),
@@ -38,10 +41,18 @@ describe('Guitar Pro round trip', () => {
   it('keeps notes, rhythm, tuning, capo and title', () => {
     const s = sample();
     const f = openTabFile(toGuitarPro(s));
-    const back = f.read(f.tracks[0]!.index).score;
-    expect(validateScore(back)).toEqual([]);
-    expect(back).toMatchObject({ title: s.title, artist: 'Pat', capo: 2, tuning: s.tuning });
-    expect(back.bars).toEqual(s.bars);
+    const back = f.read([f.tracks[0]!.index]).song;
+    expect(validateSong(back)).toEqual([]);
+    expect(back).toEqual({ ...s, tempoBpm: 100 });
+  });
+  it('keeps two guitars apart', () => {
+    const one = sample().parts[0]!;
+    const two = { ...one, name: 'Lead', capo: 0, tuning: STANDARD, bars: [...one.bars].reverse() };
+    const s: Song = { ...sample(), parts: [{ ...one, name: 'Rhythm' }, two] };
+    expect(validateSong(s)).toEqual([]);
+    const f = openTabFile(toGuitarPro(s));
+    expect(f.tracks.map((t) => t.name)).toEqual(['Rhythm', 'Lead']);
+    expect(f.read(f.tracks.map((t) => t.index)).song).toEqual(s);
   });
   it('renders every technique', () => {
     for (const t of [
@@ -53,7 +64,9 @@ describe('Guitar Pro round trip', () => {
       'letRing',
       'dead',
     ] as Technique[]) {
-      const s = must(toggleTechnique(sample(), { bar: 0, beat: 0, string: 2 }, t));
+      const s = songFromScores([
+        must(toggleTechnique(partScore(sample(), 0), { bar: 0, beat: 0, string: 2 }, t)),
+      ]);
       expect(() => toAlphaTab(s, new alphaTab.Settings()), t).not.toThrow();
     }
   });
@@ -115,5 +128,59 @@ describe('library', () => {
     );
     expect(r.added).toBe(0);
     expect(r.skipped).toHaveLength(1);
+  });
+  it('upgrades tabs, versions and draft settings saved by version 0.1', async () => {
+    const name = `test-${n++}`;
+    const old = new Dexie(name);
+    old.version(1).stores({
+      tabs: 'id, updatedAt, deletedAt, audioId',
+      audio: 'id',
+      hearings: 'id',
+      versions: '++id, tabId, savedAt',
+    });
+    const v1 = partScore(sample(), 0);
+    const draft = {
+      tempoBpm: 96,
+      timeSig: [4, 4],
+      beatShift: 1,
+      grid: 'eighth',
+      sensitivity: 0.7,
+      tuning: v1.tuning,
+      capo: 2,
+    };
+    const oldDoc = { score: v1, recordingSync: [{ bar: 0, timeMs: 500 }], videoSync: [], draft };
+    await old
+      .table('tabs')
+      .add({ id: 'a', title: v1.title, artist: 'Pat', createdAt: 1, updatedAt: 2, doc: oldDoc });
+    await old.table('versions').add({ tabId: 'a', savedAt: 1, doc: oldDoc });
+    old.close();
+
+    const now = new Library(name);
+    const t = (await now.list())[0]!;
+    expect(validateSong(t.doc.score)).toEqual([]);
+    expect(t.doc.score.parts).toHaveLength(1);
+    expect(t.doc.score.parts[0]!.bars).toEqual(v1.bars);
+    expect(t.doc.recordingSync).toEqual(oldDoc.recordingSync);
+    expect(t.doc.draft).toEqual({
+      tempoBpm: 96,
+      timeSig: [4, 4],
+      beatShift: 1,
+      grid: 'eighth',
+      sensitivity: 0.7,
+      parts: [{ tuning: v1.tuning, capo: 2 }],
+      center: 'out',
+      swap: false,
+    });
+    expect(validateSong((await now.versions.toArray())[0]!.doc.score)).toEqual([]);
+  });
+  it('opens backups made by version 0.1', async () => {
+    const v1 = partScore(sample(), 0);
+    const text = JSON.stringify({
+      format: 'tab-y-backup',
+      version: 1,
+      tabs: [{ id: 'z', title: 'x', doc: { score: v1 } }],
+    });
+    expect(await db.importBackup(text)).toEqual({ added: 1, skipped: [] });
+    expect((await db.list())[0]!.doc.score.parts[0]!.bars).toEqual(v1.bars);
   });
 });

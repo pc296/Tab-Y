@@ -21,6 +21,7 @@ Last updated: 2026-12-29
 - Synthetic baseline, 2026-12-29: mean F1 0.79 (arpeggios 0.91, ringing strums 0.71, short strums 0.72, held chords 0.92, fingerpicking 0.69). Plucked-string synthesis is simpler than a real guitar, so treat this as a regression check, not a promise.
 - Report note precision, recall and F1 (pitch, 50 ms onset), and separately string and fret accuracy.
 - Report correction time. This is the number that matters to the user.
+- Two-guitar split baseline, 2026-12-29, generated audio: 91 to 93% of notes on the right guitar when panned moderately or wider, 83% when narrow, and almost none when nearly mono. Real recordings have not been scored.
 - Keep at least one excerpt out of tuning to catch overfitting.
 
 ## Verified means

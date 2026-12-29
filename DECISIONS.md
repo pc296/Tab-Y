@@ -102,3 +102,19 @@ Never edit a past entry. To change or accept one, add a new entry that refers to
 - Decision: public, MIT. Recordings, song notes and the master prompt stay out.
 - Alternatives: private repository on a paid plan.
 - Consequences: anyone can read and reuse the code.
+
+## ADR-0013: A song holds up to two parts, edited one at a time
+- Date: 2026-12-29
+- Status: accepted (requested by Pat)
+- Context: the recordings have two guitars. The saved format held one.
+- Decision: format 2 wraps one or two parts. Existing edit commands still see a single guitar. Bars and time signatures are shared.
+- Alternatives: two linked tabs (drift apart); any number of parts (more interface than anyone asked for).
+- Consequences: old data is upgraded on open. Going back to 0.1 after opening 0.2 is not supported.
+
+## ADR-0014: Split guitars by stereo position (replaces the automatic choice in ADR-0010)
+- Date: 2026-12-29
+- Status: accepted
+- Context: in seven of eight band recordings, 42% or more of detected notes lean clearly to one side. Centered notes sit lower on average, which suggests bass.
+- Decision: hear left and right separately, then place each note by the level at its own pitch. A note as wide as it is centered goes to both guitars. Other centered notes are left out unless the user asks, and are then marked for checking. Choose two guitars automatically when 35% of notes lean.
+- Alternatives: separation models (ADR-0010); splitting by pitch or rhythm (a guess).
+- Consequences: transcription takes about twice as long. Mono recordings need manual work or separate files. A guitar panned to the middle is missed by default.

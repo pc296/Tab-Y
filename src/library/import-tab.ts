@@ -14,6 +14,8 @@ import {
   type Technique,
 } from '../domain/score';
 
+import { songFromScores, type Song } from '../domain/song';
+
 export interface TrackChoice {
   index: number;
   name: string;
@@ -25,7 +27,8 @@ export interface ImportedFile {
   title: string;
   artist: string;
   tracks: TrackChoice[];
-  read(track: number): { score: TabScore; notices: string[] };
+  /** One or two tracks. The first becomes Guitar 1. */
+  read(tracks: number[]): { song: Song; notices: string[] };
 }
 
 type AtBeat = alphaTab.model.Beat;
@@ -50,7 +53,17 @@ export function openTabFile(data: Uint8Array): ImportedFile {
     title: src.title || 'Untitled',
     artist: src.artist || '',
     tracks,
-    read: (track) => readTrack(src, track),
+    read: (picked) => {
+      const parts = picked.map((t) => readTrack(src, t));
+      const names = picked.map((t) => tracks.find((x) => x.index === t)!.name);
+      return {
+        song: songFromScores(
+          parts.map((p) => p.score),
+          names,
+        ),
+        notices: [...new Set(parts.flatMap((p) => p.notices))],
+      };
+    },
   };
 }
 
