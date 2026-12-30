@@ -5,6 +5,10 @@ Last updated: 2026-12-29
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-30: the edit cursor's box moves together with the cursor instead of one step behind. This had blocked publishing.
+- 2026-12-30: browser checks wait for the sheet to finish drawing, and failed checks show on the GitHub summary page.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

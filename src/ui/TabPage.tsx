@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { toAscii } from '../domain/ascii';
 import type { Bar, Position, TabScore } from '../domain/score';
 import { barCount, hasHumanNotes, partScore, type Song, type SongPosition } from '../domain/song';
@@ -181,7 +189,8 @@ function Workspace(props: { tab: TabRecord; audio: Blob | null; heard: HearingRe
     );
   }, [shown]);
 
-  useEffect(() => {
+  // Before the screen updates, so the box never trails the cursor by a step.
+  useLayoutEffect(() => {
     placeCursor();
     player.current?.scrollTo(cursor);
   }, [cursor, placeCursor]);

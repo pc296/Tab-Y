@@ -47,3 +47,8 @@ Last updated: 2026-12-29
 - What happened: git marks its files read-only, so a copy over an older one stopped part way.
 - Why: the errors came after most files had been copied and looked minor.
 - Takeaway: after any copy, run `git fsck` and compare every tracked file.
+
+## 2026-12-30: The cursor box trailed the cursor by one step
+- What happened: publishing version 0.2.0 was blocked by a browser check that had passed locally. The first explanation, a test that looked too early, was wrong, and the first fix did not help.
+- Why: the box was placed after the screen updated, so it was briefly on the previous string. The checks had only been run in one browser at one speed.
+- Takeaway: record what the app actually did before fixing. Place anything that follows the cursor before the screen updates. Run the browser checks in full Chrome, several times and on one CPU core, before a release.

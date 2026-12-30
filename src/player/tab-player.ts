@@ -115,7 +115,12 @@ export class TabPlayer {
       console.error(e);
       events.onError('This tab could not be drawn. Undo the last change.');
     });
-    a.postRenderFinished.on(() => events.onRendered());
+    let draws = 0;
+    a.postRenderFinished.on(() => {
+      events.onRendered();
+      // Lets the browser tests wait for a finished sheet instead of guessing.
+      host.dataset.draws = String(++draws);
+    });
     host.addEventListener('mousedown', this.pick, { capture: true });
   }
 

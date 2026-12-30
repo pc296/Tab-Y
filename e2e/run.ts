@@ -82,6 +82,11 @@ async function step(name: string, f: (p: Page) => Promise<void>) {
     console.log('ok  ', name);
   } catch (e) {
     failed++;
+    // Shown on the summary page of a GitHub run.
+    if (process.env.GITHUB_ACTIONS)
+      console.log(
+        `::error title=Browser check failed::${name}: ${String(e).split('\n').slice(0, 4).join(' ')}`,
+      );
     console.log(
       'FAIL',
       name,
@@ -93,6 +98,21 @@ async function step(name: string, f: (p: Page) => Promise<void>) {
 }
 const note = () => page.getByTestId('note').innerText();
 const time = () => page.getByTestId('time').innerText();
+/** Do something that redraws the sheet, and wait until drawing has finished. */
+const redraw = async (act: () => Promise<unknown>) => {
+  const draws = async () => Number((await page.locator('.host').getAttribute('data-draws')) ?? 0);
+  const before = await draws();
+  await act();
+  await page.waitForFunction(
+    (n) => Number(document.querySelector<HTMLElement>('.host')!.dataset.draws ?? 0) > n,
+    before,
+  );
+  // One change can draw more than once.
+  for (let last = -1; last !== (await draws());) {
+    last = await draws();
+    await page.waitForTimeout(250);
+  }
+};
 const btn = (name: string | RegExp, exact = true) => page.getByRole('button', { name, exact });
 const tab = (name: string) => page.getByRole('tab', { name });
 
@@ -288,11 +308,9 @@ const heading = () =>
     .innerText();
 const notesShown = async (guitar: string) => {
   await tab('Guitars').click();
-  await btn(guitar).click();
-  await page.waitForTimeout(400);
+  await redraw(() => btn(guitar).click());
   const n = await page.locator('.at-surface text').count();
-  await btn('Both').click();
-  await page.waitForTimeout(400);
+  await redraw(() => btn('Both').click());
   return n;
 };
 
@@ -308,8 +326,8 @@ await step('* a wide recording becomes two guitars', async () => {
 });
 
 await step('the cursor crosses between guitars', async () => {
-  await btn('Guitar 1').click();
-  await btn('Both').click();
+  await redraw(() => btn('Guitar 1').click());
+  await redraw(() => btn('Both').click());
   await tab('Edit').click();
   await page.keyboard.press('Home');
   for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
@@ -352,8 +370,7 @@ await step('a range of bars moves across', async () => {
   const before = await notesShown('Guitar 2');
   await page.getByLabel('Move from bar').fill('1');
   await page.getByLabel('Move to bar').fill('2');
-  await btn('Guitar 2 to Guitar 1').click();
-  await page.waitForTimeout(500);
+  await redraw(() => btn('Guitar 2 to Guitar 1').click());
   assert.ok((await notesShown('Guitar 2')) < before, 'nothing moved');
   await btn('Undo').click();
 });
